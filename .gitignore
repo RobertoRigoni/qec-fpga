@@ -1,0 +1,13 @@
+# cocotb / GHDL build output
+sim_build/
+results.xml
+*.vcd
+*.ghw
+__pycache__/
+*.pyc
+
+# Vivado (for later)
+build/
+.Xil/
+*.jou
+*.log
