@@ -1,0 +1,5 @@
+cocotb==2.1.0
+ldpc==2.4.1
+numpy==2.5.3
+PyMatching==2.4.0
+stim==1.16.0
