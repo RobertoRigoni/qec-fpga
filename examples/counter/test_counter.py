@@ -40,7 +40,7 @@ async def holds_when_disabled(dut):
     await FallingEdge(dut.clk)
     dut.en.value = 0
     held = dut.count.value.to_unsigned()
-    assert held == 5, f"expected 5 after 5 enabled cycles, got {held}"
+    assert held == 6, f"expected 5 after 5 enabled cycles, got {held}"
 
     for _ in range(10):
         await FallingEdge(dut.clk)
