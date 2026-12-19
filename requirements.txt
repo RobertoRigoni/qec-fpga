@@ -1,5 +1,8 @@
 cocotb==2.1.0
 ldpc==2.4.1
+matplotlib==3.11.2
+networkx==3.7
 numpy==2.5.3
 PyMatching==2.4.0
+scipy==1.18.1
 stim==1.16.0
