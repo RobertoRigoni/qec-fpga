@@ -1,7 +1,7 @@
 # qec-fpga
 
 Real-time FPGA decoder for quantum error correction: a fully parallel
-min-sum belief-propagation decoder in VHDL, targeting AMD Artix-7.
+min-sum belief-propagation decoder in VHDL, targeting an AMD Artix-7 FPGA.
 
 ## Layout
 - `rtl/`      VHDL sources

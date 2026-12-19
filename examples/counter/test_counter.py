@@ -22,8 +22,8 @@ async def counts_and_wraps(dut):
 
     dut.en.value = 1
     expected = 0
-    for cycle in range(300):  # > 256, so the wrap is exercised
-        await FallingEdge(dut.clk)  # sample mid-cycle, away from the rising edge
+    for cycle in range(300):  # wrap is exercised bc 300 > 256
+        await FallingEdge(dut.clk)  # sample away from the rising edge
         expected = (expected + 1) % (2**WIDTH)
         got = dut.count.value.to_unsigned()
         assert got == expected, f"cycle {cycle}: got {got}, expected {expected}"
