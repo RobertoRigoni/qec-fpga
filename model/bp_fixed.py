@@ -23,6 +23,32 @@ def quantize_prior(p: float, q: int, delta: float) :
     return sat(int(round(lam/delta)), M)
 
 
+# --- Node updates ---
+# One check node: min1/min2/idx on magnitudes, sign = s_c xor all input signs xor own sign
+# Same math as used for check-node update in bp_float.py's decode(), but put in its own function for organization purposes
+def cn_update(vals: np.ndarray, s_c: int) :
+    b = (vals < 0).astype(int)  # sign bits, 0 counts as positive
+    S = s_c ^ (np.sum(b) % 2)
+    mags = np.abs(vals)
+    idx = np.argmin(mags)  # first on a tie, output is the same either way
+    min1 = mags[idx]
+    min2 = np.min(np.delete(mags, idx))
+    outs = np.zeros(len(vals), dtype=int)
+    for i in range(len(vals)) :
+        mag = min2 if i == idx else min1
+        outs[i] = -mag if S ^ b[i] else mag
+
+    return outs
+
+# One variable node: total = prior + all incoming, each output = sat(total - own incoming)
+# Same math as used for variable-node update in bp_float.py's decode(), but put in its own function for organization purposes
+def vn_update(lam_q: int, ins: np.ndarray, M: int) :
+    total = lam_q + int(np.sum(ins))
+    outs = np.array([sat(total - int(x), M) for x in ins], dtype=int)
+
+    return outs, total
+
+
 # --- Decoder ---
 # Integer-only min-sum in the form the RTL computes: min1/min2/idx at checks, total-minus-own at variables
 # i.e. this is the golden model to which the RTL is compared
@@ -48,25 +74,14 @@ def decode_fixed(H: np.ndarray, s: np.ndarray, lam_q: int, q: int, max_iter: int
     while iter_num < max_iter and not converged :
         for c in range(m) :
             vs = N_c[c]
-            vals = m_vc[c, vs]
-            b = (vals < 0).astype(int)  # sign bits, 0 counts as positive
-            S = s[c] ^ (np.sum(b) % 2)
-            mags = np.abs(vals)
-            idx = np.argmin(mags)  # first on a tie, output is the same either way
-            min1 = mags[idx]
-            min2 = np.min(np.delete(mags, idx))
-            for i, v in enumerate(vs) :
-                mag = min2 if i == idx else min1
-                m_cv[c, v] = -mag if S ^ b[i] else mag
+            m_cv[c, vs] = cn_update(vals=m_vc[c, vs], s_c=s[c])
 
         m_vc = m_vc.T # Using the transpose makes columns into rows, so it's easier to iterate through
         for v, qubit in enumerate(m_vc) :
             cs = np.flatnonzero((H.T)[v])
-            total = lam_q + int(np.sum((m_cv.T)[v, cs]))
+            m_vc[v, cs], total = vn_update(lam_q=lam_q, ins=(m_cv.T)[v, cs], M=M)
             assert abs(total) <= acc_max, "VN accumulator overflow"
             posteriors[v] = total
-            for c in cs :
-                m_vc[v, c] = sat(total - int((m_cv.T)[v, c]), M)
             e_hat[v] = 1 if total < 0 else 0
         m_vc = m_vc.T # Transpose again to view original matrix
 

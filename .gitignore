@@ -1,10 +1,14 @@
 # cocotb / GHDL build output
 sim_build/
 results.xml
+*.result.xml
 *.vcd
 *.ghw
 __pycache__/
 *.pyc
+
+# Generated VHDL (scripts/gen_tanner_pkg.py)
+rtl/gen/
 
 # Vivado (for later)
 build/
