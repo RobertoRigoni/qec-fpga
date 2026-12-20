@@ -43,6 +43,9 @@ jobs:
           sys.exit(1 if bad or not tests else 0)
           PY
 
+      - name: Run Python model tests
+        run: python -m pytest tests/ -v
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
