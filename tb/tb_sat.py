@@ -8,7 +8,7 @@ IN_W = generic("IN_W")
 Q = generic("Q")
 
 
-# Every IN_W-bit input against the golden sat()
+# Every IN_W-bit input against the golden model's sat()
 @cocotb.test()
 async def sat_exhaustive(dut) :
     M = 2**(Q-1) - 1
