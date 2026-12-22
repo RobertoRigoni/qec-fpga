@@ -2,7 +2,7 @@ import itertools
 import numpy as np
 import pytest
 
-from model.codes import build_H, build_L_rep, pl_majority
+from model.codes import build_H, build_L_rep, pl_majority, build_H_gallager
 from model.bp_float import decode
 from model.bp_fixed import sat, choose_delta, quantize_prior, decode_fixed
 from model.sim import ldpc_decoder, wilson, paired_gap
@@ -78,3 +78,10 @@ def test_statistics() :
     assert lo < 0.01 < hi
     diff, se = paired_gap(only_this=30, only_ref=10, N=10_000)
     assert diff == pytest.approx(0.002) and se > 0
+
+# The BB-sized stand-in: 36x72, every column weight 3, every row weight 6, 216 edges
+def test_gallager_weights() :
+    H = build_H_gallager(n=72, dv=3, dc=6, rng=np.random.default_rng(seed=2026))
+    assert H.shape == (36, 72)
+    assert np.all(H.sum(axis=0) == 3) and np.all(H.sum(axis=1) == 6)
+    assert H.sum() == 216 and set(np.unique(H)) == {0, 1}

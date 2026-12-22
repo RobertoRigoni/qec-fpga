@@ -22,7 +22,7 @@ architecture rtl of min_finder is
 begin
   assert N >= 2 report "min_finder needs at least 2 inputs" severity failure;
 
-  -- Linear scan: fine for degree <= 6, a comparator tree can replace it if timing needs it
+  -- Linear search for min1 and min2 values, a comparator tree can replace it if timing needs it
   process (mags)
     variable m1, m2, cur : unsigned(W-1 downto 0);
     variable i1          : natural range 0 to N-1;

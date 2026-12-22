@@ -66,3 +66,15 @@ def test_decoder(n: int, q: int, lam_rule: str) :
     sources = BLOCKS + [gen_dir / "code_pkg.vhd", RTL / "decoder_top.vhd"]
     run(toplevel="decoder_top", module="tb_decoder", sources=sources,
         generics={"Q": q, "MAX_ITER": 2*n}, name=name, env={"N": n, "LAM": lam_q})
+
+# Synthesis wrapper (registered inputs): same ports, so the same testbench applies
+@pytest.mark.parametrize("n", [5, 21])
+def test_decoder_wrap(n: int) :
+    name = f"wrap_n{n}_q5"
+    gen_dir = TB / "sim_build" / name
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    write_code_pkg(H=build_H(n), path=str(gen_dir / "code_pkg.vhd"), name=f"rep n={n}")
+
+    sources = BLOCKS + [gen_dir / "code_pkg.vhd", RTL / "decoder_top.vhd", RTL / "decoder_wrap.vhd"]
+    run(toplevel="decoder_wrap", module="tb_decoder", sources=sources,
+        generics={"Q": 5, "MAX_ITER": 2*n}, name=name, env={"N": n, "LAM": 1})

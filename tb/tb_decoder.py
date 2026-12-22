@@ -45,7 +45,7 @@ async def run_decode(dut, s: np.ndarray) :
     dut.start.value = 1
     await FallingEdge(dut.clk)
     dut.start.value = 0
-    for _ in range(2*MAX_ITER + 2) :
+    for _ in range(2*MAX_ITER + 4) :  # +4 leaves room for decoder_wrap's input register
         await FallingEdge(dut.clk)
         if int(dut.done.value) == 1 :
             return

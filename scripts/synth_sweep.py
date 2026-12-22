@@ -1,0 +1,271 @@
+import argparse
+import csv
+import math
+import os
+import shutil
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+
+from model.codes import build_H, build_H_gallager
+from scripts.gen_tanner_pkg import write_code_pkg
+from scripts.plotting import setup, ramp, INK, INK2
+from scripts.metrics import log_metric
+
+PART = "xc7a100tcsg324-1"
+T0 = 4.0  # ns, first run of every Fmax search
+STEP = 0.1  # ns, period resolution
+MAX_RUNS = 8
+SCALING_Q = [3, 4, 5, 6, 8]
+SCALING_N = [5, 11, 21, 41]
+GALLAGER_SEED = 2026  # same default as gen_tanner_pkg --code gallager
+HEADLINE = "rep_n21_q5"
+TCL = os.path.abspath("scripts/synth.tcl")
+BLOCKS = [os.path.abspath(f"rtl/{f}.vhd") for f in ["bp_pkg", "sat_unit", "min_finder", "cn_unit", "vn_unit"]]
+TOPS = [os.path.abspath(f"rtl/{f}.vhd") for f in ["decoder_top", "decoder_wrap"]]
+BUILD = "build/synth"
+RUNS_CSV = "results/synth_runs.csv"
+SUMMARY_CSV = "results/synth_summary.csv"
+PNG_PATH = "results/synth_scaling.png"
+
+
+# --- Configs ---
+def config(code: str, n: int, q: int) :
+    return {"config": f"{code}_n{n}_q{q}", "code": code, "n": n, "q": q, "max_iter": 2*n}
+
+CONFIG_SETS = {
+    "headline": [config(code="rep", n=21, q=5)],
+    "scaling": [config(code="rep", n=21, q=q) for q in SCALING_Q] + [config(code="rep", n=n, q=5) for n in SCALING_N],
+    "preview": [config(code="gallager", n=72, q=q) for q in [4, 5]],
+}
+
+def parity_check(cfg: dict) :
+    if cfg["code"] == "rep" :
+        return build_H(cfg["n"])
+    return build_H_gallager(n=cfg["n"], dv=3, dc=6, rng=np.random.default_rng(seed=GALLAGER_SEED))
+
+
+# --- Report parsing ---
+def num(x: str) :
+    try :
+        return int(x)
+    except ValueError :
+        try :
+            return float(x)
+        except ValueError :
+            return x
+
+# The |-separated table lines of a Vivado report, as lists of stripped cells
+def table_rows(path: str) :
+    with open(path) as f :
+        return [[c.strip() for c in line.strip().strip("|").split("|")] for line in f if line.startswith("|")]
+
+def parse_summary(path: str) :
+    with open(path) as f :
+        return {k: num(v) for k, v in (line.rstrip("\n").split("=", 1) for line in f if "=" in line)}
+
+def parse_util(path: str) :
+    util = {}
+    for cells in table_rows(path) :
+        site = cells[0].rstrip("*").strip()
+        for key, name in [("lut", "Slice LUTs"), ("ff", "Slice Registers"), ("bram", "Block RAM Tile"), ("dsp", "DSPs")] :
+            if site == name and key not in util :
+                util[key] = num(cells[1])
+                util[key + "_avail"] = num(cells[4])
+    assert len(util) == 8, f"{path}: missing utilization rows, got {util}"
+
+    return util
+
+# Decoder-only numbers: the u_dec row, without the wrapper's input registers
+def parse_hier(path: str) :
+    rows = table_rows(path)
+    header = [r for r in rows if r[0] == "Instance"]
+    dec = [r for r in rows if r[0] == "u_dec"]
+    assert len(header) == 1 and len(dec) == 1, f"{path}: no Instance header or u_dec row"
+    d = dict(zip(header[0], dec[0]))
+
+    return {"dec_lut": num(d["Total LUTs"]), "dec_ff": num(d["FFs"]),
+            "dec_bram": num(d["RAMB36"]) + num(d["RAMB18"]) / 2, "dec_dsp": num(d["DSP Blocks"])}
+
+
+# --- One Vivado run ---
+def vivado_run(cfg: dict, part: str, period: float, vivado: str) :
+    cfg_dir = os.path.abspath(os.path.join(BUILD, part, cfg["config"]))
+    out_dir = os.path.join(cfg_dir, f"{period:.1f}")
+    os.makedirs(out_dir, exist_ok=True)
+    summary = os.path.join(out_dir, "summary.txt")
+    if os.path.exists(summary) :
+        os.remove(summary)
+
+    srcs = BLOCKS + [os.path.join(cfg_dir, "code_pkg.vhd")] + TOPS
+    cmd = [vivado, "-mode", "batch", "-nojournal", "-log", "vivado.log", "-source", TCL,
+           "-tclargs", part, f"{period:.1f}", str(cfg["q"]), str(cfg["max_iter"]), out_dir] + srcs
+    with open(os.path.join(out_dir, "stdout.txt"), "w") as f :
+        proc = subprocess.run(cmd, cwd=out_dir, stdout=f, stderr=subprocess.STDOUT)
+    assert proc.returncode == 0 and os.path.exists(summary), f"Vivado failed, see {out_dir}/vivado.log"
+
+    s = parse_summary(summary)
+    met = s["wns_ns"] >= 0 and s["whs_ns"] >= 0 and s["wpws_ns"] >= 0
+    row = {**cfg, "part": part, "period_ns": period, "met": int(met)}
+    row.update({k: v for k, v in s.items() if k not in row})
+    row.update(parse_util(os.path.join(out_dir, "utilization.rpt")))
+    row.update(parse_hier(os.path.join(out_dir, "utilization_hier.rpt")))
+    print(f"{cfg['config']:18s} T={period:.1f} ns  WNS={s['wns_ns']:+.3f} WHS={s['whs_ns']:+.3f} WPWS={s['wpws_ns']:+.3f}  " +
+          f"{'met   ' if met else 'FAILED'}  dec LUT={row['dec_lut']} FF={row['dec_ff']}  levels={s['crit_levels']}  " +
+          f"({s['runtime_s']} s)", flush=True)
+
+    return row
+
+
+# --- Fmax search ---
+# Estimate from one run at T0, then search until a period meets timing and the next tighter one doesn't.
+# Fmax comes from that confirmed run, not the estimate: placement is heuristic, so slack isn't exactly monotone in T
+def ceil_step(T: float) :
+    return math.ceil(round(T * 10, 6)) / 10
+
+def bracket(runs: dict) :
+    for T in sorted(runs) :
+        tighter = round(T - STEP, 1)
+        if runs[T]["met"] and tighter in runs and not runs[tighter]["met"] :
+            return T
+    return None
+
+def fmax_search(cfg: dict, part: str, vivado: str) :
+    runs = {}
+    def at(T: float) :
+        T = round(T, 1)
+        if T not in runs :
+            runs[T] = vivado_run(cfg=cfg, part=part, period=T, vivado=vivado)
+        return runs[T]
+
+    r = at(T0)
+    T = ceil_step(T0 - r["wns_ns"])
+    while len(runs) < MAX_RUNS and bracket(runs) is None :
+        r = at(T)
+        # a fail re-estimates from its own slack (the critical path can lengthen as T relaxes), a pass steps down
+        T = round(T - STEP, 1) if r["met"] else max(round(T + STEP, 1), ceil_step(T - r["wns_ns"]))
+
+    T_met = bracket(runs)
+    bracketed = T_met is not None
+    if not bracketed :
+        met = [T for T in runs if runs[T]["met"]]
+        if not met :
+            print(f"{cfg['config']}: no run met timing in {MAX_RUNS} runs, no summary row", flush=True)
+            return [runs[T] for T in sorted(runs)], None
+        T_met = min(met)
+    best = runs[T_met]
+
+    summary = {"config": cfg["config"], "code": cfg["code"], "n": cfg["n"], "q": cfg["q"], "part": part,
+               "period_ns": T_met, "fmax_mhz": round(1000 / T_met, 1), "t_iter_ns": round(2 * T_met, 1),
+               "bracketed": int(bracketed), "runs": len(runs),
+               "dec_lut": best["dec_lut"], "dec_lut_pct": round(100 * best["dec_lut"] / best["lut_avail"], 2),
+               "dec_ff": best["dec_ff"], "dec_ff_pct": round(100 * best["dec_ff"] / best["ff_avail"], 2),
+               "dec_bram": best["dec_bram"], "dec_dsp": best["dec_dsp"],
+               "crit_levels": best["crit_levels"], "crit_logic_ns": best["crit_logic_ns"], "crit_net_ns": best["crit_net_ns"],
+               "crit_start": best["crit_start"], "crit_end": best["crit_end"]}
+
+    return [runs[T] for T in sorted(runs)], summary
+
+
+# --- CSVs ---
+def read_csv(path: str) :
+    with open(path) as f :
+        return [{k: num(v) for k, v in row.items()} for row in csv.DictReader(f)]
+
+# Replaces the rows of the same (part, config) and keeps the rest, so a partial rerun doesn't wipe the others
+def write_merged(path: str, rows: list) :
+    new = {(r["part"], r["config"]) for r in rows}
+    old = [r for r in read_csv(path) if (r["part"], r["config"]) not in new] if os.path.exists(path) else []
+    with open(path, "w", newline="") as f :
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(old + rows)
+
+
+# --- Plot ---
+def plot(rows: list, part: str) :
+    rows = [r for r in rows if r["part"] == part and r["code"] == "rep"]
+    by_q = sorted([r for r in rows if r["n"] == 21], key=lambda r: r["q"])
+    by_n = sorted([r for r in rows if r["q"] == 5], key=lambda r: r["n"])
+    if len(by_q) < 2 or len(by_n) < 2 :
+        print("not enough scaling configs to plot, skipped")
+        return
+
+    setup()
+    fig, axes = plt.subplots(2, 2, figsize=(10, 6), sharex="col")
+    lut_color, ff_color = ramp(2)
+    for col, (pts, x, label) in enumerate([(by_q, "q", "message width q (bits), n = 21"), (by_n, "n", "code length n, q = 5")]) :
+        xs = [r[x] for r in pts]
+        ax = axes[0, col]
+        ax.plot(xs, [r["dec_lut"] for r in pts], color=lut_color, marker="o", label="LUTs")
+        ax.plot(xs, [r["dec_ff"] for r in pts], color=ff_color, marker="s", label="FFs")
+        ax.set_ylim(bottom=0)
+        ax = axes[1, col]
+        ax.plot(xs, [r["fmax_mhz"] for r in pts], color=INK, marker="o")
+        ax.set_ylim(bottom=0)
+        ax.set_xticks(xs)
+        ax.set_xlabel(label)
+    axes[0, 0].set_ylabel("decoder resources")
+    axes[1, 0].set_ylabel("Fmax (MHz)")
+    axes[0, 0].legend(loc="upper left", fontsize=8)
+    fig.text(0.01, 0.005, "decoder_top only (u_dec), out-of-context post-route, default directives, 0.1 ns period steps",
+             fontsize=8, color=INK2)
+    fig.suptitle(f"Repetition-code min-sum decoder on {part}", x=0.01, ha="left", color=INK)
+    fig.tight_layout()
+    fig.savefig(PNG_PATH, dpi=150)
+    print(f"wrote {PNG_PATH}")
+
+
+if __name__ == "__main__" :
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--part", default=PART)
+    parser.add_argument("--configs", nargs="+", choices=list(CONFIG_SETS) + ["all"], default=["headline"])
+    parser.add_argument("--period", type=float)  # one run at this period, no search, nothing written to results/
+    parser.add_argument("--plot-only", action="store_true")
+    parser.add_argument("--log", action="store_true")
+    parser.add_argument("--skip-done", action="store_true")  # skip configs already in the summary CSV for this part
+    args = parser.parse_args()
+
+    sets = list(CONFIG_SETS) if "all" in args.configs else args.configs
+    cfgs = list({c["config"]: c for s in sets for c in CONFIG_SETS[s]}.values())
+    if args.skip_done and os.path.exists(SUMMARY_CSV) :
+        done = {r["config"] for r in read_csv(SUMMARY_CSV) if r["part"] == args.part}
+        cfgs = [c for c in cfgs if c["config"] not in done]
+
+    if not args.plot_only :
+        vivado = os.environ.get("VIVADO") or shutil.which("vivado")
+        assert vivado, "vivado not found: source ~/Xilinx/2025.2/Vivado/settings64.sh first, or set $VIVADO"
+        all_runs, summaries = [], []
+        for cfg in cfgs :
+            cfg_dir = os.path.join(BUILD, args.part, cfg["config"])
+            write_code_pkg(H=parity_check(cfg), path=os.path.join(cfg_dir, "code_pkg.vhd"), name=f"{cfg['code']} n={cfg['n']}")
+            if args.period is not None :
+                vivado_run(cfg=cfg, part=args.part, period=args.period, vivado=vivado)
+                continue
+            runs, summary = fmax_search(cfg=cfg, part=args.part, vivado=vivado)
+            all_runs += runs
+            write_merged(path=RUNS_CSV, rows=all_runs)
+            if summary is None :
+                continue
+            summaries.append(summary)
+            write_merged(path=SUMMARY_CSV, rows=summaries)
+            print(f"{cfg['config']}: Fmax = {summary['fmax_mhz']} MHz (T = {summary['period_ns']} ns" +
+                  f"{'' if summary['bracketed'] else ', NOT bracketed'}), t_iter = {summary['t_iter_ns']} ns, " +
+                  f"LUT {summary['dec_lut']} ({summary['dec_lut_pct']}%), FF {summary['dec_ff']} ({summary['dec_ff_pct']}%)", flush=True)
+
+    if args.period is None and os.path.exists(SUMMARY_CSV) :
+        plot(rows=read_csv(SUMMARY_CSV), part=args.part)
+
+    # Headline numbers go in metrics.csv only when asked; preview numbers never do
+    if args.log :
+        r = [r for r in read_csv(SUMMARY_CSV) if r["config"] == HEADLINE and r["part"] == args.part]
+        assert r, f"no {HEADLINE} row for {args.part} in {SUMMARY_CSV}"
+        r = r[0]
+        notes = f"q=5, {args.part}, OOC post-route, decoder_top only, T_met={r['period_ns']} ns in 0.1 ns steps"
+        command = f"python -m scripts.synth_sweep --part {args.part} --configs headline"
+        for metric, value, unit in [("fmax", r["fmax_mhz"], "MHz"), ("t_iter", r["t_iter_ns"], "ns"),
+                                    ("lut", r["dec_lut"], "LUT"), ("lut_pct", r["dec_lut_pct"], "%"),
+                                    ("ff", r["dec_ff"], "FF"), ("ff_pct", r["dec_ff_pct"], "%"),
+                                    ("bram", r["dec_bram"], "tile"), ("dsp", r["dec_dsp"], "DSP")] :
+            log_metric(phase="3", code="rep_n21", metric=metric, value=value, unit=unit, command=command, notes=notes)
+        print(f"logged {HEADLINE} to results/metrics.csv")

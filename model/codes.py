@@ -17,6 +17,18 @@ def build_L_rep(n: int) :
 
     return L
 
+# Gallager (dv, dc)-regular code: band 1 has n/dc rows of dc consecutive ones, bands 2..dv are column permutations of it.
+# Not the quantum code: a stand-in with the BB code's size and degrees to get an idea of how the eventual BB code
+# could potentially perform compared to the repetition code example that I have been testing
+def build_H_gallager(n: int, dv: int, dc: int, rng: np.random.Generator) :
+    assert n % dc == 0, "n must be a multiple of dc"
+    band = np.zeros((n // dc, n), dtype=int)
+    for i in range(n // dc) :
+        band[i, i*dc:(i+1)*dc] = 1
+    H = np.vstack([band] + [band[:, rng.permutation(n)] for _ in range(dv - 1)])
+
+    return H
+
 # Analytic P_L of a majority-vote decoder: fails when more than half the qubits flip
 def pl_majority(n: int, p: float) :
     assert n % 2 == 1, "n must be odd so majority vote has no ties"

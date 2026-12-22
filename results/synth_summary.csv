@@ -1,0 +1,11 @@
+config,code,n,q,part,period_ns,fmax_mhz,t_iter_ns,bracketed,runs,dec_lut,dec_lut_pct,dec_ff,dec_ff_pct,dec_bram,dec_dsp,crit_levels,crit_logic_ns,crit_net_ns,crit_start,crit_end
+rep_n21_q5,rep,21,5,xc7a100tcsg324-1,5.8,172.4,11.6,1,3,904,1.43,601,0.47,0.0,0,7,1.612,3.964,u_dec/lam_r_reg[0]/C,u_dec/m_vc_reg[11][2]/D
+rep_n21_q3,rep,21,3,xc7a100tcsg324-1,5.3,188.7,10.6,1,4,481,0.76,394,0.31,0.0,0,6,1.2,3.926,u_dec/m_cv_reg[2][1]/C,u_dec/FSM_onehot_state_reg[1]/D
+rep_n21_q4,rep,21,4,xc7a100tcsg324-1,5.6,178.6,11.2,1,4,765,1.21,494,0.39,0.0,0,7,1.874,3.603,u_dec/lam_r_reg[2]/C,u_dec/m_vc_reg[6][0]/D
+rep_n21_q6,rep,21,6,xc7a100tcsg324-1,6.9,144.9,13.8,1,6,980,1.55,701,0.55,0.0,0,8,1.947,4.661,u_dec/lam_r_reg[2]/C,u_dec/converged_reg/D
+rep_n21_q8,rep,21,8,xc7a100tcsg324-1,7.4,135.1,14.8,1,5,2077,3.28,903,0.71,0.0,0,9,3.231,4.012,u_dec/lam_r_reg[2]/C,u_dec/m_vc_reg[2][3]/D
+rep_n5_q5,rep,5,5,xc7a100tcsg324-1,5.2,192.3,10.4,1,7,206,0.32,149,0.12,0.0,0,6,1.514,3.625,u_dec/lam_r_reg[0]/C,u_dec/m_vc_reg[1][2]/D
+rep_n11_q5,rep,11,5,xc7a100tcsg324-1,5.5,181.8,11.0,1,5,474,0.75,316,0.25,0.0,0,7,2.102,3.214,u_dec/lam_r_reg[1]/C,u_dec/m_vc_reg[14][3]/D
+rep_n41_q5,rep,41,5,xc7a100tcsg324-1,6.4,156.2,12.8,1,4,1786,2.82,1170,0.92,0.0,0,8,1.816,4.54,u_dec/m_cv_reg[35][1]/C,u_dec/FSM_onehot_state_reg[1]/D
+gallager_n72_q4,gallager,72,4,xc7a100tcsg324-1,10.2,98.0,20.4,1,4,6189,9.76,2248,1.77,0.0,0,11,2.485,7.592,u_dec/m_vc_reg[132][0]/C,u_dec/m_cv_reg[135][2]/D
+gallager_n72_q5,gallager,72,5,xc7a100tcsg324-1,12.6,79.4,25.2,1,6,8164,12.88,2743,2.16,0.0,0,15,2.552,9.915,u_dec/m_vc_reg[132][4]/C,u_dec/m_cv_reg[135][3]/D

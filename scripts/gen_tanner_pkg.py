@@ -2,7 +2,7 @@ import argparse
 import os
 import numpy as np
 
-from model.codes import build_H
+from model.codes import build_H, build_H_gallager
 
 # --- VHDL formatting ---
 # A one-element VHDL aggregate needs named association, (5) alone is just a parenthesized number
@@ -50,11 +50,15 @@ def write_code_pkg(H: np.ndarray, path: str, name: str) :
 
 if __name__ == "__main__" :
     parser = argparse.ArgumentParser()
-    parser.add_argument("--code", choices=["rep"], default="rep")
+    parser.add_argument("--code", choices=["rep", "gallager"], default="rep")
     parser.add_argument("--n", type=int, required=True)
+    parser.add_argument("--seed", type=int, default=2026)  # gallager only
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    H = build_H(args.n)
+    if args.code == "rep" :
+        H = build_H(args.n)
+    else :
+        H = build_H_gallager(n=args.n, dv=3, dc=6, rng=np.random.default_rng(seed=args.seed))
     write_code_pkg(H=H, path=args.out, name=f"{args.code} n={args.n}")
     print(f"wrote {args.out}")
