@@ -1,3 +1,11 @@
 date,commit,phase,code,metric,value,unit,command,notes
 2026-12-20,ea66398,1,rep21,precision_gap_q4_mid,12916.75,%,python -m scripts.rep_precision_sweep --log,p=0.2 shots=200000 se=74.36% lam_q=4 code-capacity
 2026-12-20,ea66398,1,rep21,precision_gap_q4_unit,5.91,%,python -m scripts.rep_precision_sweep --log,p=0.2 shots=200000 se=1.71% lam_q=1 code-capacity
+2026-12-21,1dde074,3,rep_n21,fmax,172.4,MHz,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,t_iter,11.6,ns,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,lut,904,LUT,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,lut_pct,1.43,%,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,ff,601,FF,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,ff_pct,0.47,%,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,bram,0.0,tile,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-21,1dde074,3,rep_n21,dsp,0,DSP,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
