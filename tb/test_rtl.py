@@ -34,7 +34,7 @@ def run(toplevel: str, module: str, sources: list, generics: dict, name: str, en
 def test_sat_unit(q: int) :
     run(toplevel="sat_unit", module="tb_sat", sources=BLOCKS, generics={"IN_W": q+2, "Q": q}, name=f"sat_q{q}")
 
-@pytest.mark.parametrize("n", [2, 3, 6])
+@pytest.mark.parametrize("n", [2, 3, 4, 5, 6])
 @pytest.mark.parametrize("w", [2, 3])
 def test_min_finder(n: int, w: int) :
     run(toplevel="min_finder", module="tb_min_finder", sources=BLOCKS, generics={"N": n, "W": w}, name=f"min_n{n}_w{w}")

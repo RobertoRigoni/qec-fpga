@@ -10,12 +10,13 @@ import matplotlib.pyplot as plt
 from model.codes import build_H, build_H_gallager
 from scripts.gen_tanner_pkg import write_code_pkg
 from scripts.plotting import setup, ramp, INK, INK2
-from scripts.metrics import log_metric
+from scripts.metrics import log_metric, commit_hash
 
 PART = "xc7a100tcsg324-1"
 T0 = 4.0  # ns, first run of every Fmax search
 STEP = 0.1  # ns, period resolution
 MAX_RUNS = 8
+THREADS = 2  # Vivado general.maxThreads, kept low for the 6 GB WSL cap
 SCALING_Q = [3, 4, 5, 6, 8]
 SCALING_N = [5, 11, 21, 41]
 GALLAGER_SEED = 2026  # same default as gen_tanner_pkg --code gallager
@@ -89,9 +90,12 @@ def parse_hier(path: str) :
 
 
 # --- One Vivado run ---
-def vivado_run(cfg: dict, part: str, period: float, vivado: str) :
-    cfg_dir = os.path.abspath(os.path.join(BUILD, part, cfg["config"]))
-    out_dir = os.path.join(cfg_dir, f"{period:.1f}")
+def run_dir(cfg: dict, part: str, period: float) :
+    return os.path.abspath(os.path.join(BUILD, part, cfg["config"], f"{period:.1f}"))
+
+def vivado_run(cfg: dict, part: str, period: float, vivado: str, threads: int) :
+    out_dir = run_dir(cfg=cfg, part=part, period=period)
+    cfg_dir = os.path.dirname(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     summary = os.path.join(out_dir, "summary.txt")
     if os.path.exists(summary) :
@@ -99,7 +103,7 @@ def vivado_run(cfg: dict, part: str, period: float, vivado: str) :
 
     srcs = BLOCKS + [os.path.join(cfg_dir, "code_pkg.vhd")] + TOPS
     cmd = [vivado, "-mode", "batch", "-nojournal", "-log", "vivado.log", "-source", TCL,
-           "-tclargs", part, f"{period:.1f}", str(cfg["q"]), str(cfg["max_iter"]), out_dir] + srcs
+           "-tclargs", part, f"{period:.1f}", str(cfg["q"]), str(cfg["max_iter"]), str(threads), out_dir] + srcs
     with open(os.path.join(out_dir, "stdout.txt"), "w") as f :
         proc = subprocess.run(cmd, cwd=out_dir, stdout=f, stderr=subprocess.STDOUT)
     assert proc.returncode == 0 and os.path.exists(summary), f"Vivado failed, see {out_dir}/vivado.log"
@@ -130,12 +134,20 @@ def bracket(runs: dict) :
             return T
     return None
 
-def fmax_search(cfg: dict, part: str, vivado: str) :
+# Keeps post_route.dcp only for the confirmed run and its failing neighbour, the two worth opening in the GUI
+def keep_useful_checkpoints(cfg: dict, part: str, periods: list, T_met: float) :
+    keep = {T_met, round(T_met - STEP, 1)}
+    for T in periods :
+        dcp = os.path.join(run_dir(cfg=cfg, part=part, period=T), "post_route.dcp")
+        if T not in keep and os.path.exists(dcp) :
+            os.remove(dcp)
+
+def fmax_search(cfg: dict, part: str, vivado: str, threads: int, keep_all: bool) :
     runs = {}
     def at(T: float) :
         T = round(T, 1)
         if T not in runs :
-            runs[T] = vivado_run(cfg=cfg, part=part, period=T, vivado=vivado)
+            runs[T] = vivado_run(cfg=cfg, part=part, period=T, vivado=vivado, threads=threads)
         return runs[T]
 
     r = at(T0)
@@ -154,6 +166,8 @@ def fmax_search(cfg: dict, part: str, vivado: str) :
             return [runs[T] for T in sorted(runs)], None
         T_met = min(met)
     best = runs[T_met]
+    if not keep_all :
+        keep_useful_checkpoints(cfg=cfg, part=part, periods=list(runs), T_met=T_met)
 
     summary = {"config": cfg["config"], "code": cfg["code"], "n": cfg["n"], "q": cfg["q"], "part": part,
                "period_ns": T_met, "fmax_mhz": round(1000 / T_met, 1), "t_iter_ns": round(2 * T_met, 1),
@@ -172,14 +186,19 @@ def read_csv(path: str) :
     with open(path) as f :
         return [{k: num(v) for k, v in row.items()} for row in csv.DictReader(f)]
 
-# Replaces the rows of the same (part, config) and keeps the rest, so a partial rerun doesn't wipe the others
+# Replaces the rows of the same (part, config, commit) and keeps the rest, so a partial rerun doesn't wipe the others
+# and a rerun at a new commit sits next to the old rows instead of replacing them
 def write_merged(path: str, rows: list) :
-    new = {(r["part"], r["config"]) for r in rows}
-    old = [r for r in read_csv(path) if (r["part"], r["config"]) not in new] if os.path.exists(path) else []
+    new = {(r["part"], r["config"], r["commit"]) for r in rows}
+    old = [r for r in read_csv(path) if (r["part"], r["config"], r["commit"]) not in new] if os.path.exists(path) else []
     with open(path, "w", newline="") as f :
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(old + rows)
+
+# New rows are always written last, so the last row of each (part, config) is the newest commit's
+def latest(rows: list) :
+    return list({(r["part"], r["config"]): r for r in rows}.values())
 
 
 # --- Plot ---
@@ -223,13 +242,18 @@ if __name__ == "__main__" :
     parser.add_argument("--period", type=float)  # one run at this period, no search, nothing written to results/
     parser.add_argument("--plot-only", action="store_true")
     parser.add_argument("--log", action="store_true")
-    parser.add_argument("--skip-done", action="store_true")  # skip configs already in the summary CSV for this part
+    parser.add_argument("--skip-done", action="store_true")  # skip configs already in the summary CSV for this part and commit
+    parser.add_argument("--threads", type=int, default=THREADS)
+    parser.add_argument("--checkpoints", choices=["keep2", "all"], default="keep2")  # keep2: T_met and its failing neighbour
     args = parser.parse_args()
+    assert 1 <= args.threads <= 8, "Vivado general.maxThreads must be 1..8"
 
     sets = list(CONFIG_SETS) if "all" in args.configs else args.configs
     cfgs = list({c["config"]: c for s in sets for c in CONFIG_SETS[s]}.values())
+    # read before the sweep writes anything; results/ is its own output, so it doesn't make the code dirty
+    commit = commit_hash(ignore=["results"])
     if args.skip_done and os.path.exists(SUMMARY_CSV) :
-        done = {r["config"] for r in read_csv(SUMMARY_CSV) if r["part"] == args.part}
+        done = {r["config"] for r in read_csv(SUMMARY_CSV) if r["part"] == args.part and r["commit"] == commit}
         cfgs = [c for c in cfgs if c["config"] not in done]
 
     if not args.plot_only :
@@ -240,28 +264,30 @@ if __name__ == "__main__" :
             cfg_dir = os.path.join(BUILD, args.part, cfg["config"])
             write_code_pkg(H=parity_check(cfg), path=os.path.join(cfg_dir, "code_pkg.vhd"), name=f"{cfg['code']} n={cfg['n']}")
             if args.period is not None :
-                vivado_run(cfg=cfg, part=args.part, period=args.period, vivado=vivado)
+                vivado_run(cfg=cfg, part=args.part, period=args.period, vivado=vivado, threads=args.threads)
                 continue
-            runs, summary = fmax_search(cfg=cfg, part=args.part, vivado=vivado)
-            all_runs += runs
+            runs, summary = fmax_search(cfg=cfg, part=args.part, vivado=vivado, threads=args.threads,
+                                        keep_all=args.checkpoints == "all")
+            all_runs += [{**r, "commit": commit} for r in runs]
             write_merged(path=RUNS_CSV, rows=all_runs)
             if summary is None :
                 continue
-            summaries.append(summary)
+            summaries.append({**summary, "commit": commit})
             write_merged(path=SUMMARY_CSV, rows=summaries)
             print(f"{cfg['config']}: Fmax = {summary['fmax_mhz']} MHz (T = {summary['period_ns']} ns" +
                   f"{'' if summary['bracketed'] else ', NOT bracketed'}), t_iter = {summary['t_iter_ns']} ns, " +
                   f"LUT {summary['dec_lut']} ({summary['dec_lut_pct']}%), FF {summary['dec_ff']} ({summary['dec_ff_pct']}%)", flush=True)
 
     if args.period is None and os.path.exists(SUMMARY_CSV) :
-        plot(rows=read_csv(SUMMARY_CSV), part=args.part)
+        plot(rows=latest(read_csv(SUMMARY_CSV)), part=args.part)
 
     # Headline numbers go in metrics.csv only when asked; preview numbers never do
     if args.log :
-        r = [r for r in read_csv(SUMMARY_CSV) if r["config"] == HEADLINE and r["part"] == args.part]
+        r = [r for r in latest(read_csv(SUMMARY_CSV)) if r["config"] == HEADLINE and r["part"] == args.part]
         assert r, f"no {HEADLINE} row for {args.part} in {SUMMARY_CSV}"
         r = r[0]
-        notes = f"q=5, {args.part}, OOC post-route, decoder_top only, T_met={r['period_ns']} ns in 0.1 ns steps"
+        notes = (f"q=5, {args.part}, OOC post-route, decoder_top only, T_met={r['period_ns']} ns in 0.1 ns steps, " +
+                 f"RTL at {r['commit']}")
         command = f"python -m scripts.synth_sweep --part {args.part} --configs headline"
         for metric, value, unit in [("fmax", r["fmax_mhz"], "MHz"), ("t_iter", r["t_iter_ns"], "ns"),
                                     ("lut", r["dec_lut"], "LUT"), ("lut_pct", r["dec_lut_pct"], "%"),

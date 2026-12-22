@@ -1,17 +1,20 @@
 # One out-of-context Vivado run of decoder_wrap at one clock period: synth, place, route, reports.
 # Non-project batch mode. Called by scripts/synth_sweep.py, with the working directory set to out_dir.
 #
-#   vivado -mode batch -source scripts/synth.tcl -tclargs <part> <period_ns> <Q> <MAX_ITER> <out_dir> <vhdl files...>
+#   vivado -mode batch -source scripts/synth.tcl -tclargs <part> <period_ns> <Q> <MAX_ITER> <threads> <out_dir> <vhdl files...>
 #
 # The VHDL files must be absolute paths, in compile order (bp_pkg, blocks, code_pkg, decoder_top, decoder_wrap).
 
-if {[llength $argv] < 6} {
-    error "usage: -tclargs <part> <period_ns> <Q> <MAX_ITER> <out_dir> <vhdl files...>"
+if {[llength $argv] < 7} {
+    error "usage: -tclargs <part> <period_ns> <Q> <MAX_ITER> <threads> <out_dir> <vhdl files...>"
 }
-lassign $argv part period q max_iter out_dir
-set srcs [lrange $argv 5 end]
+lassign $argv part period q max_iter threads out_dir
+set srcs [lrange $argv 6 end]
 file mkdir $out_dir
 set t0 [clock seconds]
+
+# Fewer threads lowers peak memory (WSL is capped at 6 GB); only place, route and timing analysis use them
+set_param general.maxThreads $threads
 
 # --- Sources and constraints ---
 read_vhdl -vhdl2008 $srcs
@@ -53,6 +56,7 @@ puts $f "part=$part"
 puts $f "period_ns=$period"
 puts $f "q=$q"
 puts $f "max_iter=$max_iter"
+puts $f "threads=$threads"
 puts $f "wns_ns=[lindex $vals 0]"
 puts $f "tns_ns=[lindex $vals 1]"
 puts $f "whs_ns=[lindex $vals 4]"

@@ -10,7 +10,7 @@ __pycache__/
 # Generated VHDL (scripts/gen_tanner_pkg.py)
 rtl/gen/
 
-# Vivado (for later)
+# Vivado
 build/
 .Xil/
 *.jou
