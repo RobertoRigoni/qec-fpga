@@ -89,3 +89,65 @@ def decode_fixed(H: np.ndarray, s: np.ndarray, lam_q: int, q: int, max_iter: int
         iter_num += 1
 
     return e_hat, converged, iter_num, posteriors
+
+
+# --- Batch decoder ---
+# decode_fixed's integer rules on a whole batch of syndromes (rows of S); checked bit-exact against decode_fixed
+def decode_fixed_batch(H: np.ndarray, S: np.ndarray, lam_q: int, q: int, max_iter: int) :
+    m, n = H.shape
+    M = 2**(q-1) - 1
+    assert abs(lam_q) <= M, "prior does not fit in q bits"
+    assert np.all(H.sum(axis=1) >= 2), "check degree must be at least 2 for min1/min2"
+    acc_max = 2**(q + math.ceil(math.log2(int(H.sum(axis=0).max()) + 1)) - 1) - 1
+
+    # Edges in (check, variable) order; slots[c] holds check c's edges, padded with the dummy edge E
+    c_e, v_e = np.nonzero(H)
+    E = len(c_e)
+    d_c = int(H.sum(axis=1).max())
+    slots = np.full((m, d_c), E)
+    for c in range(m) :
+        es = np.flatnonzero(c_e == c)
+        slots[c, :len(es)] = es
+    pad = slots == E
+    to_var = np.zeros((E, n), dtype=np.int64)  # edge -> variable, for the VN sums
+    to_var[np.arange(E), v_e] = 1
+
+    shots = S.shape[0]
+    m_vc = np.full((shots, E + 1), lam_q, dtype=np.int64)
+    m_cv = np.zeros((shots, E + 1), dtype=np.int64)
+    E_hat = np.zeros((shots, n), dtype=int)
+    posteriors = np.zeros((shots, n), dtype=np.int64)
+    converged = np.zeros(shots, dtype=bool)
+    iters = np.zeros(shots, dtype=int)
+
+    active = np.arange(shots)  # shots not yet converged
+    for iter_num in range(1, max_iter + 1) :
+        if len(active) == 0 :
+            break
+
+        # Check nodes: padding has magnitude M+1 and sign 0, so it never wins a min or flips a sign
+        vals = m_vc[active][:, slots]
+        b = (vals < 0) & ~pad
+        mags = np.where(pad, M + 1, np.abs(vals))
+        S_c = S[active] ^ (b.sum(axis=2) % 2)
+        idx = np.argmin(mags, axis=2)  # first on a tie, like cn_update
+        min1 = np.take_along_axis(mags, idx[..., None], axis=2)
+        np.put_along_axis(mags, idx[..., None], M + 2, axis=2)
+        min2 = mags.min(axis=2, keepdims=True)
+        out = np.where(np.arange(d_c) == idx[..., None], min2, min1)
+        out = np.where((S_c[..., None] ^ b) == 1, -out, out)
+        cv = np.zeros((len(active), E + 1), dtype=np.int64)
+        cv[:, slots] = out
+        m_cv[active] = cv
+
+        # Variable nodes: total = prior + all incoming, each output = sat(total - own)
+        total = lam_q + m_cv[active, :E] @ to_var
+        assert np.abs(total).max() <= acc_max, "VN accumulator overflow"
+        m_vc[active, :E] = np.clip(total[:, v_e] - m_cv[active, :E], -M, M)
+
+        e_hat = (total < 0).astype(int)
+        done = ~((e_hat @ H.T) % 2 != S[active]).any(axis=1)
+        E_hat[active], posteriors[active], iters[active], converged[active] = e_hat, total, iter_num, done
+        active = active[~done]
+
+    return E_hat, converged, iters, posteriors
