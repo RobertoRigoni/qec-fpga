@@ -2,7 +2,19 @@ import argparse
 import os
 import numpy as np
 
-from model.codes import build_H, build_H_gallager
+from model.codes import build_H, build_H_gallager, BB72, build_H_bb
+
+# --- Codes ---
+# H for each code the RTL can be built for; bb is H_X, since Z errors are decoded with the X checks
+def code_H(code: str, n: int, seed: int = 2026) :
+    if code == "rep" :
+        return build_H(n)
+    if code == "gallager" :
+        return build_H_gallager(n=n, dv=3, dc=6, rng=np.random.default_rng(seed=seed))
+    assert code == "bb" and n == 72, "bb is the [[72,12,6]] code only"
+    H_X, _ = build_H_bb(**BB72)
+    return H_X
+
 
 # --- VHDL formatting ---
 # A one-element VHDL aggregate needs named association, (5) alone is just a parenthesized number
@@ -13,8 +25,7 @@ def vhdl_list(xs: list) :
 
 
 # --- Generator ---
-# Edges are numbered in (check, variable) order, so each check's edges are contiguous and in
-# the same order as np.flatnonzero(H[c]) in the golden model
+# Edges are numbered in (check, variable) order, just like in original golden model code
 def write_code_pkg(H: np.ndarray, path: str, name: str) :
     m, n = H.shape
     rows, cols = np.nonzero(H)  # row-major, i.e. sorted by (c, v)
@@ -50,15 +61,13 @@ def write_code_pkg(H: np.ndarray, path: str, name: str) :
 
 if __name__ == "__main__" :
     parser = argparse.ArgumentParser()
-    parser.add_argument("--code", choices=["rep", "gallager"], default="rep")
-    parser.add_argument("--n", type=int, required=True)
+    parser.add_argument("--code", choices=["rep", "gallager", "bb"], default="rep")
+    parser.add_argument("--n", type=int)  # bb: 72
     parser.add_argument("--seed", type=int, default=2026)  # gallager only
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    if args.code == "rep" :
-        H = build_H(args.n)
-    else :
-        H = build_H_gallager(n=args.n, dv=3, dc=6, rng=np.random.default_rng(seed=args.seed))
-    write_code_pkg(H=H, path=args.out, name=f"{args.code} n={args.n}")
+    n = args.n or (72 if args.code == "bb" else None)
+    assert n, "--n is required for rep and gallager"
+    write_code_pkg(H=code_H(code=args.code, n=n, seed=args.seed), path=args.out, name=f"{args.code} n={n}")
     print(f"wrote {args.out}")

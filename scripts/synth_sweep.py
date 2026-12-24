@@ -4,11 +4,9 @@ import math
 import os
 import shutil
 import subprocess
-import numpy as np
 import matplotlib.pyplot as plt
 
-from model.codes import build_H, build_H_gallager
-from scripts.gen_tanner_pkg import write_code_pkg
+from scripts.gen_tanner_pkg import write_code_pkg, code_H
 from scripts.plotting import setup, ramp, INK, INK2
 from scripts.metrics import log_metric, commit_hash
 
@@ -21,6 +19,7 @@ SCALING_Q = [3, 4, 5, 6, 8]
 SCALING_N = [5, 11, 21, 41]
 GALLAGER_SEED = 2026  # same default as gen_tanner_pkg --code gallager
 HEADLINE = "rep_n21_q5"
+BB_MAX_ITER = 16  # T_max from Part D
 TCL = os.path.abspath("scripts/synth.tcl")
 BLOCKS = [os.path.abspath(f"rtl/{f}.vhd") for f in ["bp_pkg", "sat_unit", "min_finder", "cn_unit", "vn_unit"]]
 TOPS = [os.path.abspath(f"rtl/{f}.vhd") for f in ["decoder_top", "decoder_wrap"]]
@@ -31,19 +30,20 @@ PNG_PATH = "results/synth_scaling.png"
 
 
 # --- Configs ---
-def config(code: str, n: int, q: int) :
-    return {"config": f"{code}_n{n}_q{q}", "code": code, "n": n, "q": q, "max_iter": 2*n}
+def config(code: str, n: int, q: int, max_iter: int = None) :
+    return {"config": f"{code}_n{n}_q{q}", "code": code, "n": n, "q": q, "max_iter": max_iter or 2*n}
 
 CONFIG_SETS = {
     "headline": [config(code="rep", n=21, q=5)],
     "scaling": [config(code="rep", n=21, q=q) for q in SCALING_Q] + [config(code="rep", n=n, q=5) for n in SCALING_N],
     "preview": [config(code="gallager", n=72, q=q) for q in [4, 5]],
+    "bb": [config(code="bb", n=72, q=q, max_iter=BB_MAX_ITER) for q in [4, 5]],
 }
+# The config of a set that goes in metrics.csv, with its phase and code; the others are context only
+LOG_SETS = {"headline": (HEADLINE, "3", "rep_n21"), "bb": ("bb_n72_q4", "5", "bb72")}
 
 def parity_check(cfg: dict) :
-    if cfg["code"] == "rep" :
-        return build_H(cfg["n"])
-    return build_H_gallager(n=cfg["n"], dv=3, dc=6, rng=np.random.default_rng(seed=GALLAGER_SEED))
+    return code_H(code=cfg["code"], n=cfg["n"], seed=GALLAGER_SEED)
 
 
 # --- Report parsing ---
@@ -281,17 +281,19 @@ if __name__ == "__main__" :
     if args.period is None and os.path.exists(SUMMARY_CSV) :
         plot(rows=latest(read_csv(SUMMARY_CSV)), part=args.part)
 
-    # Headline numbers go in metrics.csv only when asked; preview numbers never do
     if args.log :
-        r = [r for r in latest(read_csv(SUMMARY_CSV)) if r["config"] == HEADLINE and r["part"] == args.part]
-        assert r, f"no {HEADLINE} row for {args.part} in {SUMMARY_CSV}"
-        r = r[0]
-        notes = (f"q=5, {args.part}, OOC post-route, decoder_top only, T_clk_met={r['period_ns']} ns in 0.1 ns steps, " +
-                 f"RTL at {r['commit']}")
-        command = f"python -m scripts.synth_sweep --part {args.part} --configs headline"
-        for metric, value, unit in [("fmax", r["fmax_mhz"], "MHz"), ("t_iter", r["t_iter_ns"], "ns"),
-                                    ("lut", r["dec_lut"], "LUT"), ("lut_pct", r["dec_lut_pct"], "%"),
-                                    ("ff", r["dec_ff"], "FF"), ("ff_pct", r["dec_ff_pct"], "%"),
-                                    ("bram", r["dec_bram"], "tile"), ("dsp", r["dec_dsp"], "DSP")] :
-            log_metric(phase="3", code="rep_n21", metric=metric, value=value, unit=unit, command=command, notes=notes)
-        print(f"logged {HEADLINE} to results/metrics.csv")
+        cfg_by_name = {c["config"]: c for cs in CONFIG_SETS.values() for c in cs}
+        for s in [s for s in sets if s in LOG_SETS] :
+            name, phase, code = LOG_SETS[s]
+            r = [r for r in latest(read_csv(SUMMARY_CSV)) if r["config"] == name and r["part"] == args.part]
+            assert r, f"no {name} row for {args.part} in {SUMMARY_CSV}"
+            r = r[0]
+            notes = (f"q={r['q']}, MAX_ITER={cfg_by_name[name]['max_iter']}, {args.part}, OOC post-route, decoder_top only, " +
+                     f"T_clk_met={r['period_ns']} ns in 0.1 ns steps, RTL at {r['commit']}")
+            command = f"python -m scripts.synth_sweep --part {args.part} --configs {s}"
+            for metric, value, unit in [("fmax", r["fmax_mhz"], "MHz"), ("t_iter", r["t_iter_ns"], "ns"),
+                                        ("lut", r["dec_lut"], "LUT"), ("lut_pct", r["dec_lut_pct"], "%"),
+                                        ("ff", r["dec_ff"], "FF"), ("ff_pct", r["dec_ff_pct"], "%"),
+                                        ("bram", r["dec_bram"], "tile"), ("dsp", r["dec_dsp"], "DSP")] :
+                log_metric(phase=phase, code=code, metric=metric, value=value, unit=unit, command=command, notes=notes)
+            print(f"logged {name} to results/metrics.csv")

@@ -1,35 +1,21 @@
-import itertools
+import os
 import numpy as np
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
-from model.codes import build_H
 from model.bp_fixed import decode_fixed
-from model.sim import sample_errors
-from tbutil import generic, pack, unpack_signed
+from scripts.gen_tanner_pkg import code_H
+from tbutil import generic, pack, unpack_signed, decoder_syndromes, DECODER_PS
 
 N = generic("N")
 Q = generic("Q")
 LAM = generic("LAM")
 MAX_ITER = generic("MAX_ITER")
-H = build_H(N)
-M_CHECKS = H.shape[0]
+CODE = os.environ.get("CODE", "rep")
+SHOTS = int(os.environ.get("SHOTS", 700))  # random vectors per p
+H = code_H(code=CODE, n=N)
 ACC = Q + int(np.max(np.sum(H, axis=0))).bit_length()  # acc_width(Q, DV_MAX)
-RANDOM_PS = [0.05, 0.15, 0.3]
-RANDOM_PER_P = 700
-
-
-# All syndromes when there are few enough, else syndromes of sampled errors at a few p
-def syndromes() :
-    if M_CHECKS <= 10 :
-        return [np.array(bits, dtype=int) for bits in itertools.product([0, 1], repeat=M_CHECKS)]
-    rng = np.random.default_rng(seed=[2026, N])
-    S = []
-    for p in RANDOM_PS :
-        E = sample_errors(n=N, p=p, shots=RANDOM_PER_P, rng=rng)
-        S += list((E @ H.T) % 2)
-    return S
 
 async def reset(dut) :
     dut.rst.value = 1
@@ -57,7 +43,7 @@ async def decoder_matches_golden(dut) :
     Clock(dut.clk, 10, unit="ns").start()
     await reset(dut)
 
-    S = syndromes()
+    S = decoder_syndromes(H=H, ps=DECODER_PS[CODE], shots=SHOTS)
     for s in S :
         await run_decode(dut, s)
         e_hat, converged, iter_num, posteriors = decode_fixed(H=H, s=s, lam_q=LAM, q=Q, max_iter=MAX_ITER)
@@ -71,4 +57,4 @@ async def decoder_matches_golden(dut) :
         assert got_post == posteriors.tolist(), f"s={s}: posteriors {got_post}, expected {posteriors.tolist()}"
         assert dut.cycles.value.to_unsigned() == 2*iter_num, f"s={s}: cycles {dut.cycles.value.to_unsigned()}, expected {2*iter_num}"
 
-    dut._log.info(f"n={N} q={Q} lam={LAM}: {len(S)} syndromes bit-exact with decode_fixed")
+    dut._log.info(f"{CODE} n={N} q={Q} lam={LAM} T={MAX_ITER}: {len(S)} distinct syndromes bit-exact with decode_fixed")
