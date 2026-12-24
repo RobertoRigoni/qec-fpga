@@ -9,3 +9,12 @@ date,commit,phase,code,metric,value,unit,command,notes
 2026-12-21,1dde074,3,rep_n21,ff_pct,0.47,%,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
 2026-12-21,1dde074,3,rep_n21,bram,0.0,tile,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
 2026-12-21,1dde074,3,rep_n21,dsp,0,DSP,python -m scripts.synth_sweep --part xc7a100tcsg324-1 --configs headline,"q=5, xc7a100tcsg324-1, OOC post-route, decoder_top only, T_met=5.8 ns in 0.1 ns steps"
+2026-12-23,dd1d0d7,5,bb72,msg_width_q,4,bits,python -m scripts.bb_sweep --max-iter 16,"lam_q=1; chosen from the gap vs exact min-sum (q=40), code-capacity Z errors"
+2026-12-23,dd1d0d7,5,bb72,max_iter,16,iterations,python -m scripts.bb_sweep --study iters,q=4 p=0.01 gap vs T=64 +0.0±0.0%; p=0.03 gap vs T=64 +0.2±0.2%
+2026-12-23,dd1d0d7,5,bb72,precision_gap_q4,0.0,%,python -m scripts.bb_sweep --max-iter 16,"p=0.01 shots=30000 se=0.00% vs exact min-sum, lam_q=1, T=16"
+2026-12-23,dd1d0d7,5,bb72,precision_gap_q3,0.0,%,python -m scripts.bb_sweep --max-iter 16,"p=0.01 shots=30000 se=0.00% vs exact min-sum, lam_q=1, T=16"
+2026-12-23,dd1d0d7,5,bb72,disagree_q4,0,shots,python -m scripts.bb_sweep --max-iter 16,"decisions differing from exact min-sum over 260000 shots, p=0.005..0.08"
+2026-12-23,dd1d0d7,5,bb72,P_L_exact,8.533e-03,,python -m scripts.bb_sweep --max-iter 16,"p=0.01 fails=256 shots=30000 95% CI [7.554e-03, 9.639e-03] T=16"
+2026-12-23,dd1d0d7,5,bb72,P_L_unit_q4,8.533e-03,,python -m scripts.bb_sweep --max-iter 16,"p=0.01 fails=256 shots=30000 95% CI [7.554e-03, 9.639e-03] T=16"
+2026-12-23,dd1d0d7,5,bb72,mean_iters_q4,1.177,iterations,python -m scripts.bb_sweep --max-iter 16,p=0.01 shots=30000; non-converged shots count as T=16; cycles = 2 x iterations
+2026-12-23,dd1d0d7,5,bb72,nonconv_q4,0.843,%,python -m scripts.bb_sweep --max-iter 16,p=0.01 nonconv=253 shots=30000 T=16
