@@ -11,7 +11,7 @@ from scripts.metrics import log_metric
 
 PS = [0.005, 0.01, 0.02, 0.03, 0.05, 0.08]
 QS = list(range(3, 9))
-P_HEAD = 0.01  # where the headline numbers are quoted
+P_KEY = 0.01  # where the key metrics are quoted
 EXACT_Q = 40  # unsaturated while 2^(T+1) < M, so for T <= EXACT_Q - 3
 MAX_ITER = 32
 ITERS = [64, 32, 16, 8]  # first is the reference of the iteration study
@@ -204,12 +204,12 @@ def plot_iters(rows: list) :
     fig.savefig(ITERS_PNG_PATH, dpi=150)
 
 
-# --- Headline metrics ---
-def log_headline(rows: list, q: int, max_iter: int) :
+# --- Key metrics ---
+def log_key_metrics(rows: list, q: int, max_iter: int) :
     assert all(r["max_iter"] == max_iter for r in rows), "bb_PL.csv was swept at a different T"
     command = f"python -m scripts.bb_sweep --max-iter {max_iter}"
-    head = {r["decoder"]: r for r in rows if r["p"] == P_HEAD}
-    r_q = head[f"unit_q{q}"]
+    at_p = {r["decoder"]: r for r in rows if r["p"] == P_KEY}
+    r_q = at_p[f"unit_q{q}"]
     shots_all = sum(r["shots"] for r in rows if r["decoder"] == "exact")
     disagree_all = sum(r["disagree_vs_ref"] for r in rows if r["decoder"] == f"unit_q{q}")
 
@@ -225,20 +225,20 @@ def log_headline(rows: list, q: int, max_iter: int) :
     log_metric(phase="5", code="bb72", metric="max_iter", value=max_iter, unit="iterations",
                command="python -m scripts.bb_sweep --study iters", notes=f"q={q} {iters_note}".strip())
     for qq in [q, q - 1] :
-        r = head.get(f"unit_q{qq}")
+        r = at_p.get(f"unit_q{qq}")
         if r :
             log_metric(phase="5", code="bb72", metric=f"precision_gap_q{qq}", value=round(r["gap_pct"], 2), unit="%", command=command,
-                       notes=f"p={P_HEAD} shots={r['shots']} se={r['gap_pct_se']:.2f}% vs exact min-sum, lam_q=1, T={max_iter}")
+                       notes=f"p={P_KEY} shots={r['shots']} se={r['gap_pct_se']:.2f}% vs exact min-sum, lam_q=1, T={max_iter}")
     log_metric(phase="5", code="bb72", metric=f"disagree_q{q}", value=disagree_all, unit="shots", command=command,
                notes=f"decisions differing from exact min-sum over {shots_all} shots, p={PS[0]:g}..{PS[-1]:g}")
     for name in ["exact", f"unit_q{q}"] :
-        r = head[name]
+        r = at_p[name]
         log_metric(phase="5", code="bb72", metric=f"P_L_{name}", value=f"{r['P_L']:.3e}", unit="", command=command,
-                   notes=f"p={P_HEAD} fails={r['fails']} shots={r['shots']} 95% CI [{r['ci_lo']:.3e}, {r['ci_hi']:.3e}] T={max_iter}")
+                   notes=f"p={P_KEY} fails={r['fails']} shots={r['shots']} 95% CI [{r['ci_lo']:.3e}, {r['ci_hi']:.3e}] T={max_iter}")
     log_metric(phase="5", code="bb72", metric=f"mean_iters_q{q}", value=round(r_q["mean_iters"], 3), unit="iterations", command=command,
-               notes=f"p={P_HEAD} shots={r_q['shots']}; non-converged shots count as T={max_iter}; cycles = 2 x iterations")
+               notes=f"p={P_KEY} shots={r_q['shots']}; non-converged shots count as T={max_iter}; cycles = 2 x iterations")
     log_metric(phase="5", code="bb72", metric=f"nonconv_q{q}", value=round(100*r_q["nonconv_rate"], 3), unit="%", command=command,
-               notes=f"p={P_HEAD} nonconv={r_q['nonconv']} shots={r_q['shots']} T={max_iter}")
+               notes=f"p={P_KEY} nonconv={r_q['nonconv']} shots={r_q['shots']} T={max_iter}")
 
 
 if __name__ == "__main__" :
@@ -271,5 +271,5 @@ if __name__ == "__main__" :
         plot_gap(rows=rows)
         if args.log :
             assert args.q in QS, "--log needs --q, one of the swept widths"
-            log_headline(rows=rows, q=args.q, max_iter=args.max_iter)
+            log_key_metrics(rows=rows, q=args.q, max_iter=args.max_iter)
         print(f"wrote {CSV_PATH}, {PNG_PATH}, {GAP_PNG_PATH}")

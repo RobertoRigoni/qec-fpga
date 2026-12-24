@@ -135,8 +135,8 @@ def bracket(runs: dict) :
     return None
 
 # Keeps post_route.dcp only for the confirmed run and its failing neighbour, the two worth opening in the GUI
-def keep_useful_checkpoints(cfg: dict, part: str, periods: list, T_met: float) :
-    keep = {T_met, round(T_met - STEP, 1)}
+def keep_useful_checkpoints(cfg: dict, part: str, periods: list, T_clk_met: float) :
+    keep = {T_clk_met, round(T_clk_met - STEP, 1)}
     for T in periods :
         dcp = os.path.join(run_dir(cfg=cfg, part=part, period=T), "post_route.dcp")
         if T not in keep and os.path.exists(dcp) :
@@ -157,20 +157,20 @@ def fmax_search(cfg: dict, part: str, vivado: str, threads: int, keep_all: bool)
         # a fail re-estimates from its own slack (the critical path can lengthen as T relaxes), a pass steps down
         T = round(T - STEP, 1) if r["met"] else max(round(T + STEP, 1), ceil_step(T - r["wns_ns"]))
 
-    T_met = bracket(runs)
-    bracketed = T_met is not None
+    T_clk_met = bracket(runs)
+    bracketed = T_clk_met is not None
     if not bracketed :
         met = [T for T in runs if runs[T]["met"]]
         if not met :
             print(f"{cfg['config']}: no run met timing in {MAX_RUNS} runs, no summary row", flush=True)
             return [runs[T] for T in sorted(runs)], None
-        T_met = min(met)
-    best = runs[T_met]
+        T_clk_met = min(met)
+    best = runs[T_clk_met]
     if not keep_all :
-        keep_useful_checkpoints(cfg=cfg, part=part, periods=list(runs), T_met=T_met)
+        keep_useful_checkpoints(cfg=cfg, part=part, periods=list(runs), T_clk_met=T_clk_met)
 
     summary = {"config": cfg["config"], "code": cfg["code"], "n": cfg["n"], "q": cfg["q"], "part": part,
-               "period_ns": T_met, "fmax_mhz": round(1000 / T_met, 1), "t_iter_ns": round(2 * T_met, 1),
+               "period_ns": T_clk_met, "fmax_mhz": round(1000 / T_clk_met, 1), "t_iter_ns": round(2 * T_clk_met, 1),
                "bracketed": int(bracketed), "runs": len(runs),
                "dec_lut": best["dec_lut"], "dec_lut_pct": round(100 * best["dec_lut"] / best["lut_avail"], 2),
                "dec_ff": best["dec_ff"], "dec_ff_pct": round(100 * best["dec_ff"] / best["ff_avail"], 2),
@@ -244,7 +244,7 @@ if __name__ == "__main__" :
     parser.add_argument("--log", action="store_true")
     parser.add_argument("--skip-done", action="store_true")  # skip configs already in the summary CSV for this part and commit
     parser.add_argument("--threads", type=int, default=THREADS)
-    parser.add_argument("--checkpoints", choices=["keep2", "all"], default="keep2")  # keep2: T_met and its failing neighbour
+    parser.add_argument("--checkpoints", choices=["keep2", "all"], default="keep2")  # keep2: T_clk_met and its failing neighbour
     args = parser.parse_args()
     assert 1 <= args.threads <= 8, "Vivado general.maxThreads must be 1..8"
 
@@ -286,7 +286,7 @@ if __name__ == "__main__" :
         r = [r for r in latest(read_csv(SUMMARY_CSV)) if r["config"] == HEADLINE and r["part"] == args.part]
         assert r, f"no {HEADLINE} row for {args.part} in {SUMMARY_CSV}"
         r = r[0]
-        notes = (f"q=5, {args.part}, OOC post-route, decoder_top only, T_met={r['period_ns']} ns in 0.1 ns steps, " +
+        notes = (f"q=5, {args.part}, OOC post-route, decoder_top only, T_clk_met={r['period_ns']} ns in 0.1 ns steps, " +
                  f"RTL at {r['commit']}")
         command = f"python -m scripts.synth_sweep --part {args.part} --configs headline"
         for metric, value, unit in [("fmax", r["fmax_mhz"], "MHz"), ("t_iter", r["t_iter_ns"], "ns"),
