@@ -10,7 +10,7 @@ def sample_errors(n: int, p: float, shots: int, rng: np.random.Generator) :
 
 
 # --- Reference decoder ---
-# ldpc's min-sum, wrapped to return the same tuple as bp_float.py's decode()
+# ldpc's min-sum, wrapped to return the same tuple I chose as in bp_float.py's original decode()
 def ldpc_decoder(H: np.ndarray, p: float, max_iter: int) :
     bpd = BpDecoder(H, error_rate=p, max_iter=max_iter, bp_method="minimum_sum",
                     ms_scaling_factor=1.0, schedule="parallel")
@@ -21,7 +21,7 @@ def ldpc_decoder(H: np.ndarray, p: float, max_iter: int) :
 
     return decode_ldpc
 
-# BP+OSD, the accuracy ceiling: product-sum BP gives OSD the best soft info; converged means H e_hat = s
+# BP+OSD, the accuracy ceiling
 def osd_decoder(H: np.ndarray, p: float, max_iter: int) :
     bpd = BpOsdDecoder(H, error_rate=p, max_iter=max_iter, bp_method="product_sum", schedule="parallel",
                        osd_method="osd_cs", osd_order=7)
@@ -35,7 +35,7 @@ def osd_decoder(H: np.ndarray, p: float, max_iter: int) :
 
 # --- Monte Carlo ---
 # decoders: name -> function(s) returning (e_hat, converged, iter_num, posteriors); the first one is the reference.
-# Every decoder sees the same sampled errors, and each distinct syndrome is decoded once (decoding is deterministic).
+# Every decoder sees the same sampled errors, and each distinct syndrome is decoded once (duplicate syndromes can be generated).
 # batch_decoders: name -> function(S) returning the same tuple as arrays over the rows of S; they come after decoders
 def run_point(H: np.ndarray, L: np.ndarray, p: float, decoders: dict, rng: np.random.Generator,
               batch: int = 10_000, target_fails: int = 200, max_shots: int = 1_000_000, batch_decoders: dict = None) :
