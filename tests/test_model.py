@@ -7,7 +7,7 @@ from ldpc.mod2 import rank
 from model.codes import build_H, build_L_rep, pl_majority, build_H_gallager, BB72, build_H_bb, build_L_css, min_logical_weight
 from model.bp_float import decode
 from model.bp_fixed import sat, choose_delta, quantize_prior, decode_fixed, decode_fixed_batch
-from model.sim import sample_errors, run_point, ldpc_decoder, osd_decoder, wilson, paired_gap
+from model.sim import sample_errors, run_point, ldpc_decoder, osd_decoder, wilson, paired_gap, stim_sampler
 
 P = 0.05
 BATCH_CHECK_SHOTS = int(os.environ.get("BATCH_CHECK_SHOTS", 100))  # BB samples per batch-vs-golden point
@@ -182,3 +182,46 @@ def test_bb_sweep_smoke() :
         assert col in rows[0], f"missing column {col}"
     assert by_name["exact"]["fails"] > 0 and by_name["exact"]["gap_pct"] == 0
     assert by_name["unit_q4"]["disagree_vs_ref"] == 0 and by_name["unit_q5"]["disagree_vs_ref"] == 0
+
+
+# --- Stim sampling ---
+# Z_ERROR(1) on one qubit fires exactly that qubit's checks and logicals
+def test_stim_wiring() :
+    H, H_Z = build_H_bb(**BB72)
+    L = build_L_css(H_X=H, H_Z=H_Z)
+    n = H.shape[1]
+    for v in range(n) :
+        S, LE = stim_sampler(H=H, L=L, p=np.eye(n)[v], seed=0)(1)
+        assert np.array_equal(S[0], H[:, v]) and np.array_equal(LE[0], L[:, v]), f"qubit {v} miswired"
+    S, LE = stim_sampler(H=H, L=L, p=0.0, seed=0)(100)
+    assert not S.any() and not LE.any(), "p = 0 must give all zeros"
+
+# A parity over w qubits fires when an odd number flip: (1 - (1-2p)^w) / 2
+def test_stim_rates() :
+    H, H_Z = build_H_bb(**BB72)
+    L = build_L_css(H_X=H, H_Z=H_Z)
+    p, shots = 0.05, 200_000
+    S, LE = stim_sampler(H=H, L=L, p=p, seed=1)(shots)
+    for rows, hits in [(H, S), (L, LE)] :
+        rate = (1 - (1 - 2*p)**rows.sum(axis=1)) / 2
+        sigma = np.sqrt(rate*(1 - rate)/shots)
+        assert np.all(np.abs(hits.mean(axis=0) - rate) < 5*sigma)
+
+# A sampler fed by sample_errors reproduces the default path, and iter_hist adds up
+def test_run_point_stim_sampler() :
+    H, H_Z = build_H_bb(**BB72)
+    L = build_L_css(H_X=H, H_Z=H_Z)
+    dec = {"q4": lambda S: decode_fixed_batch(H=H, S=S, lam_q=1, q=4, max_iter=16)}
+    rng = np.random.default_rng(seed=11)
+
+    def sample(batch: int) :
+        E = sample_errors(n=H.shape[1], p=0.03, shots=batch, rng=rng)
+        return (E @ H.T) % 2, (E @ L.T) % 2
+
+    runs = [run_point(H=H, L=L, p=0.03, decoders={}, batch_decoders=dec, rng=np.random.default_rng(seed=11),
+                      batch=500, max_shots=1000, sampler=s) for s in [None, sample]]
+    assert runs[0] == runs[1]
+    shots, stats = runs[0]
+    st = stats["q4"]
+    assert sum(st["iter_hist"].values()) + st["nonconv"] == shots
+    assert sum(k*c for k, c in st["iter_hist"].items()) + 16*st["nonconv"] == st["iters"]

@@ -1,5 +1,6 @@
 import numpy as np
 import math
+import stim
 from ldpc import BpDecoder, BpOsdDecoder
 
 # --- Sampling a random error ---
@@ -8,8 +9,39 @@ def sample_errors(n: int, p: float, shots: int, rng: np.random.Generator) :
 
     return (rng.random(size=(shots, n)) < p).astype(int)
 
+# Stim circuit for Z errors on |+...+>: detectors = X checks (rows of H), observables = rows of L.
+# p is one probability for every qubit (float) or one per qubit (np.ndarray)
+def stim_circuit(H: np.ndarray, L: np.ndarray, p: float | np.ndarray) :
+    m, n = H.shape
+    ps = np.broadcast_to(p, (n,))
+    assert np.all((ps >= 0) & (ps <= 1)), "p is not a valid probability"
+    circuit = stim.Circuit()
+    circuit.append("RX", range(n))
+    for v in range(n) :
+        circuit.append("Z_ERROR", [v], float(ps[v]))
+    for row in H :
+        circuit.append("MPP", stim.target_combined_paulis([stim.target_x(int(v)) for v in np.flatnonzero(row)]))
+    for c in range(m) :
+        circuit.append("DETECTOR", [stim.target_rec(c - m)])
+    for k, row in enumerate(L) :
+        circuit.append("MPP", stim.target_combined_paulis([stim.target_x(int(v)) for v in np.flatnonzero(row)]))
+        circuit.append("OBSERVABLE_INCLUDE", [stim.target_rec(-1)], k)
 
-# --- Reference decoder ---
+    return circuit
+
+# sample(batch) returns (S, LE): syndromes and L e mod 2, one row per shot
+# p same as stim_circuit()
+def stim_sampler(H: np.ndarray, L: np.ndarray, p: float | np.ndarray, seed: int) :
+    sampler = stim_circuit(H=H, L=L, p=p).compile_detector_sampler(seed=seed)
+
+    def sample(batch: int) :
+        S, LE = sampler.sample(batch, separate_observables=True)
+        return S.astype(int), LE.astype(int)
+
+    return sample
+
+
+# --- Reference decoders ---
 # ldpc's min-sum, wrapped to return the same tuple I chose as in bp_float.py's original decode()
 def ldpc_decoder(H: np.ndarray, p: float, max_iter: int) :
     bpd = BpDecoder(H, error_rate=p, max_iter=max_iter, bp_method="minimum_sum",
@@ -37,20 +69,27 @@ def osd_decoder(H: np.ndarray, p: float, max_iter: int) :
 # decoders: name -> function(s) returning (e_hat, converged, iter_num, posteriors); the first one is the reference.
 # Every decoder sees the same sampled errors, and each distinct syndrome is decoded once (duplicate syndromes can be generated).
 # batch_decoders: name -> function(S) returning the same tuple as arrays over the rows of S; they come after decoders
+# sampler: function(batch) returning (S, L e mod 2), e.g. stim_sampler; replaces sample_errors (p and rng are then unused)
 def run_point(H: np.ndarray, L: np.ndarray, p: float, decoders: dict, rng: np.random.Generator,
-              batch: int = 10_000, target_fails: int = 200, max_shots: int = 1_000_000, batch_decoders: dict = None) :
+              batch: int = 10_000, target_fails: int = 200, max_shots: int = 1_000_000, batch_decoders: dict = None,
+              sampler: callable = None) :
     m, n = H.shape
     batch_decoders = batch_decoders or {}
     assert not set(decoders) & set(batch_decoders), "decoder names must be unique"
     names = list(decoders) + list(batch_decoders)
     ref = names[0]
     cache = {name: {} for name in names}
-    stats = {name: {"fails": 0, "iters": 0, "nonconv": 0, "disagree": 0, "only_this": 0, "only_ref": 0} for name in names}
+    stats = {name: {"fails": 0, "iters": 0, "nonconv": 0, "disagree": 0, "only_this": 0, "only_ref": 0,
+                    "iter_hist": {}} for name in names}  # iter_hist: iterations -> converged shots
 
     shots = 0
     while shots < max_shots and stats[ref]["fails"] < target_fails :
-        E = sample_errors(n=n, p=p, shots=batch, rng=rng)
-        S = (E @ H.T) % 2
+        if sampler is None :
+            E = sample_errors(n=n, p=p, shots=batch, rng=rng)
+            S = (E @ H.T) % 2
+            LE = (E @ L.T) % 2
+        else :
+            S, LE = sampler(batch)
         S_uniq, inv = np.unique(S, axis=0, return_inverse=True)
         inv = inv.ravel()
 
@@ -70,11 +109,14 @@ def run_point(H: np.ndarray, L: np.ndarray, p: float, decoders: dict, rng: np.ra
                     E_hat_u[i], conv_u[i], iter_u[i] = cache[name][key]
 
             E_hat = E_hat_u[inv]
-            fail = ~conv_u[inv] | (((E + E_hat) @ L.T) % 2).any(axis=1)
+            fail = ~conv_u[inv] | ((LE + E_hat @ L.T) % 2).any(axis=1)  # L(e + e_hat) != 0
             results[name] = (E_hat, fail)
             stats[name]["fails"] += int(np.sum(fail))
             stats[name]["iters"] += int(np.sum(iter_u[inv]))
             stats[name]["nonconv"] += int(np.sum(~conv_u[inv]))
+            its, counts = np.unique(iter_u[inv][conv_u[inv]], return_counts=True)
+            for it, c in zip(its, counts) :
+                stats[name]["iter_hist"][int(it)] = stats[name]["iter_hist"].get(int(it), 0) + int(c)
 
         E_hat_ref, fail_ref = results[ref]
         for name in names :
