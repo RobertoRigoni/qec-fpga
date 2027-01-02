@@ -69,26 +69,40 @@ def print_point(rows: list) :
 
 
 # --- Key metrics ---
-def log_key_metrics(rows: list) :
+def key_metrics(rows: list) :
     assert all(r["max_iter"] == MAX_ITER for r in rows), "bb_stim.csv was run at a different T"
     mine = [r for r in rows if r["decoder"] == f"unit_q{Q}"]
     shots_all = sum(r["shots"] for r in mine)
     per_p = "; ".join(f"p={r['p']:g} {r['disagree_vs_ref']}/{r['shots']} (distinct {r['distinct_syndromes']})" for r in mine)
-
-    log_metric(phase="5", code="bb72", metric=f"stim_disagree_q{Q}", value=sum(r["disagree_vs_ref"] for r in mine), unit="shots",
-               command=COMMAND, notes=f"decisions differing from exact min-sum (q={EXACT_Q}) over {shots_all} Stim shots, "
-                                      f"lam_q=1, T={MAX_ITER}, code-capacity Z errors; {per_p}; {mine[0]['sampler']}")
+    gaps = "; ".join(f"p={r['p']:g} {r['gap_pct']:+.3f}±{1.96*r['gap_pct_se']:.3f}%" for r in mine)
     r = next(r for r in mine if r["p"] == P_KEY)
-    log_metric(phase="5", code="bb72", metric=f"stim_precision_gap_q{Q}", value=round(r["gap_pct"], 3), unit="%", command=COMMAND,
-               notes=f"p={P_KEY} shots={r['shots']} se={r['gap_pct_se']:.3f}% vs exact min-sum, paired, T={MAX_ITER}")
-    log_metric(phase="5", code="bb72", metric=f"stim_P_L_q{Q}", value=f"{r['P_L']:.3e}", unit="", command=COMMAND,
-               notes=f"p={P_KEY} fails={r['fails']} shots={r['shots']} 95% CI [{r['ci_lo']:.3e}, {r['ci_hi']:.3e}] T={MAX_ITER}")
+
+    return [{"metric": f"stim_disagree_q{Q}", "value": sum(r["disagree_vs_ref"] for r in mine), "unit": "shots",
+             "notes": f"decisions differing from exact min-sum (q={EXACT_Q}) over {shots_all} Stim shots, "
+                      f"lam_q=1, T={MAX_ITER}, code-capacity Z errors; {per_p}; {mine[0]['sampler']}"},
+            {"metric": f"stim_precision_gap_q{Q}", "value": round(r["gap_pct"], 3), "unit": "%",
+             "notes": f"p={P_KEY} shots={r['shots']} se={r['gap_pct_se']:.3f}% vs exact min-sum, paired, T={MAX_ITER}"},
+            {"metric": f"stim_P_L_q{Q}", "value": f"{r['P_L']:.3e}", "unit": "",
+             "notes": f"p={P_KEY} fails={r['fails']} shots={r['shots']} 95% CI [{r['ci_lo']:.3e}, {r['ci_hi']:.3e}] T={MAX_ITER}"},
+            # largest |gap| over every p, so a claim across the whole range is logged too
+            {"metric": f"stim_precision_gap_q{Q}_all_p", "value": round(max(abs(r["gap_pct"]) for r in mine), 3), "unit": "%",
+             "notes": f"max |gap| vs exact min-sum over {shots_all} Stim shots, paired, lam_q=1, T={MAX_ITER}, "
+                      f"code-capacity Z errors; {gaps} (95%); {mine[0]['sampler']}"}]
+
+# only: metric names to log (None = all), so one new row can be added without repeating the others
+def log_key_metrics(rows: list, only: list = None) :
+    metrics = key_metrics(rows=rows)
+    assert only is None or set(only) <= {m["metric"] for m in metrics}, "unknown metric name"
+    for m in metrics :
+        if only is None or m["metric"] in only :
+            log_metric(phase="5", code="bb72", command=COMMAND, **m)
 
 
 if __name__ == "__main__" :
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")  # one point, prints only
     parser.add_argument("--log", action="store_true")  # log from the existing CSV, no rerun
+    parser.add_argument("--metric", action="append")  # with --log: only these metrics (repeatable)
     args = parser.parse_args()
 
     if args.smoke :
@@ -96,7 +110,7 @@ if __name__ == "__main__" :
         rows, _ = point(H=H, L=L, p=0.03, seed=SEED*100 + 3, shots=20_000)
         print_point(rows=rows)
     elif args.log :
-        log_key_metrics(rows=read_csv(path=CSV_PATH))
+        log_key_metrics(rows=read_csv(path=CSV_PATH), only=args.metric)
     else :
         run()
         print(f"wrote {CSV_PATH}, {ITERS_CSV_PATH}")
